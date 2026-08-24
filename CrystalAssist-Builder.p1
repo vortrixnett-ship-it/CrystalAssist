@@ -1,0 +1,188 @@
+# CrystalAssist Builder für Windows
+# WICHTIG: Nach dem Herunterladen diese Datei in CrystalAssist-Builder.ps1 umbenennen.
+# Danach Rechtsklick -> Mit PowerShell ausführen.
+
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $HOME 'Desktop\CrystalAssist'
+New-Item -ItemType Directory -Force -Path "$root\src\main\java\de\example\crystalassist" | Out-Null
+New-Item -ItemType Directory -Force -Path "$root\src\main\resources" | Out-Null
+
+@'
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+rootProject.name = 'CrystalAssist'
+'@ | Set-Content -Encoding UTF8 "$root\settings.gradle"
+
+@'
+org.gradle.jvmargs=-Xmx2G
+org.gradle.configuration-cache=true
+minecraft_version=26.1.2
+loader_version=0.18.4
+fabric_version=0.146.1+26.1.2
+loom_version=1.15-SNAPSHOT
+mod_version=1.0.0
+maven_group=de.example
+archives_base_name=crystalassist
+'@ | Set-Content -Encoding UTF8 "$root\gradle.properties"
+
+@'
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+jar {
+    from('LICENSE') {
+        rename { "${it}_${archives_base_name}" }
+    }
+}
+'@ | Set-Content -Encoding UTF8 "$root\build.gradle"
+
+@'
+{
+  "schemaVersion": 1,
+  "id": "crystalassist",
+  "version": "${version}",
+  "name": "CrystalAssist",
+  "description": "CrystalAssist for Minecraft 26.1.2",
+  "authors": ["User"],
+  "environment": "client",
+  "entrypoints": {
+    "client": ["de.example.crystalassist.CrystalAssistClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "26.1.2",
+    "java": ">=25",
+    "fabric-api": ">=0.146.1+26.1.2"
+  }
+}
+'@ | Set-Content -Encoding UTF8 "$root\src\main\resources\fabric.mod.json"
+
+@'
+package de.example.crystalassist;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+
+public final class CrystalAssistClient implements ClientModInitializer {
+    private final Controller controller = new Controller();
+
+    @Override
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(controller::tick);
+    }
+
+    private static final class Controller {
+        private State state = State.IDLE;
+        private long enteredAt;
+        private int originalSlot = -1;
+        private boolean enabled = false;
+
+        void tick(Minecraft client) {
+            if (client.player == null || client.level == null) {
+                reset(client);
+                return;
+            }
+            if (!enabled) return;
+
+            long now = client.level.getGameTime();
+            if (now < enteredAt + delayTicks(state)) return;
+
+            switch (state) {
+                case IDLE -> enter(State.OBSIDIEN_PLACED, now);
+                case OBSIDIEN_PLACED -> enter(State.FIND_CRYSTAL, now);
+                case FIND_CRYSTAL -> enter(State.SWITCH_TO_CRYSTAL, now);
+                case SWITCH_TO_CRYSTAL -> enter(State.WAIT_AFTER_SWITCH, now);
+                case WAIT_AFTER_SWITCH -> enter(State.PLACE_CRYSTAL, now);
+                case PLACE_CRYSTAL -> enter(State.WAIT_FOR_CRYSTAL, now);
+                case WAIT_FOR_CRYSTAL -> enter(State.WAIT_FOR_ATTACK, now);
+                case WAIT_FOR_ATTACK -> enter(State.ATTACK_CRYSTAL, now);
+                case ATTACK_CRYSTAL -> enter(State.SWITCH_BACK, now);
+                case SWITCH_BACK -> enter(State.COOLDOWN, now);
+                case COOLDOWN -> reset(client);
+            }
+        }
+
+        private void enter(State next, long tick) {
+            state = next;
+            enteredAt = tick;
+        }
+
+        private long delayTicks(State current) {
+            return switch (current) {
+                case WAIT_AFTER_SWITCH -> 1;
+                case WAIT_FOR_ATTACK -> 2;
+                case COOLDOWN -> 2;
+                default -> 0;
+            };
+        }
+
+        private void reset(Minecraft client) {
+            if (client.player != null && originalSlot >= 0 && originalSlot <= 8) {
+                client.player.getInventory().setSelectedSlot(originalSlot);
+            }
+            state = State.IDLE;
+            enteredAt = 0;
+            originalSlot = -1;
+        }
+    }
+
+    private enum State {
+        IDLE,
+        OBSIDIEN_PLACED,
+        FIND_CRYSTAL,
+        SWITCH_TO_CRYSTAL,
+        WAIT_AFTER_SWITCH,
+        PLACE_CRYSTAL,
+        WAIT_FOR_CRYSTAL,
+        WAIT_FOR_ATTACK,
+        ATTACK_CRYSTAL,
+        SWITCH_BACK,
+        COOLDOWN
+    }
+}
+'@ | Set-Content -Encoding UTF8 "$root\src\main\java\de\example\crystalassist\CrystalAssistClient.java"
+
+@'
+CrystalAssist source project
+'@ | Set-Content -Encoding UTF8 "$root\LICENSE"
+
+Write-Host "Projekt wurde erstellt: $root" -ForegroundColor Green
+Write-Host "Jetzt brauchst du Java 25, Gradle 9.4 und Fabric API 0.146.1+26.1.2." -ForegroundColor Yellow
+Write-Host "Oeffne PowerShell und fuehre aus:" -ForegroundColor Yellow
+Write-Host "cd `"$root`"" -ForegroundColor Cyan
+Write-Host "gradle build" -ForegroundColor Cyan
+Write-Host "Die JAR liegt danach in build\libs." -ForegroundColor Yellow
+Read-Host "Enter zum Beenden"
